@@ -35,11 +35,12 @@ async function boot() {
   start();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller; // false on first install: no reload needed
     navigator.serviceWorker.register('sw.js').then((reg) => {
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         nw?.addEventListener('statechange', () => {
-          if (nw.state === 'activated' && navigator.serviceWorker.controller) location.reload();
+          if (nw.state === 'activated' && hadController) location.reload();
         });
       });
     }).catch(() => {});
