@@ -1,0 +1,7 @@
+# Personal pattern files (paid patterns: never publish)
+patterns/
+*.pdf
+*.loops.json
+
+.claude/
+.DS_Store
