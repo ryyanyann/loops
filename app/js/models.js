@@ -38,13 +38,22 @@ export function quickHost() {
   return { key: 'quick', get counters() { return S.kv.quick.counters; }, save: () => setKV('quick', S.kv.quick) };
 }
 
-// Yarn: meters needed (project override, else pattern per-size) vs meters assigned from stash.
+// Pattern yarns: [{ name, weight, meters }] where meters is a per-size list ("800, 900, 1000").
+// Several entries = several yarns (e.g. two strands held together, or a contrast colour).
+// Older patterns stored a single yarnWeight + meters; they read as one yarn.
+export const metersList = (str) => String(str || '').split(/[,;/]/).map((x) => parseFloat(x)).filter((x) => !isNaN(x));
+export function patternYarns(pat) {
+  if (!pat) return [];
+  if (Array.isArray(pat.yarns)) return pat.yarns;
+  return pat.yarnWeight || pat.meters ? [{ name: '', weight: pat.yarnWeight || '', meters: String(pat.meters || '') }] : [];
+}
+export const yarnMetersForSize = (yarn, sizeIdx) => { const l = metersList(yarn.meters); return l[sizeIdx] ?? l[0] ?? null; };
+
+// Yarn: meters needed (project override, else the sum of the pattern's yarns for the size) vs meters assigned from stash.
 export function metersNeeded(p) {
   if (p.metersNeeded) return p.metersNeeded;
-  const pat = patternOf(p);
-  if (!pat?.meters) return null;
-  const list = String(pat.meters).split(/[,;/]/).map((x) => parseFloat(x)).filter((x) => !isNaN(x));
-  return list[p.sizeIdx] ?? list[0] ?? null;
+  const need = patternYarns(patternOf(p)).map((y) => yarnMetersForSize(y, p.sizeIdx)).filter((m) => m != null);
+  return need.length ? need.reduce((a, m) => a + m, 0) : null;
 }
 export const yarnMeters = (y) => (y.metersPerSkein || 0) * (y.skeins || 0);
 export function metersAssigned(p) {

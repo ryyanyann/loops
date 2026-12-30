@@ -2,7 +2,7 @@ import { S, save, remove, byId, putFile, delFile, fileURL, getFile, uid, setKV }
 import { esc, fmtDur, fmtClock, fmtDate, toast, formSheet, confirmSheet, sheet, pickFile, resizeImage, hydrateImages,
   CRAFTS, STATUSES, YARN_WEIGHTS, SIZES, sizeLabel, statusLabel, toDateInput, fromDateInput } from '../ui.js';
 import { go, refresh } from '../router.js';
-import { projectHost, patternOf, sizesOf, metersNeeded, metersAssigned, ownedTools, newProject } from '../models.js';
+import { projectHost, patternOf, sizesOf, metersNeeded, metersAssigned, ownedTools, newProject, patternYarns } from '../models.js';
 import { counterHTML, miniBarHTML, counterActions, bump } from '../counter.js';
 import { parseGuide, forSize, stepRepeat, isRowStep, applySizeHTML } from '../guide.js';
 import { gridHTML, readingDir, newChart } from '../chart.js';
@@ -146,7 +146,8 @@ export function project(id, tab = 'counter') {
     const ps = S.sessions.filter((s) => s.projectId === p.id).sort((a, b) => b.start - a.start);
     const live = sessions.active();
     const rows = ps.reduce((a, s) => a + (s.rows || 0), 0) + (live?.projectId === p.id ? live.rows || 0 : 0);
-    const suggestions = need && have < need ? S.yarn.filter((y) => (!p.yarnWeight || y.weight === p.yarnWeight) && (y.metersPerSkein || 0) * (y.skeins || 0) >= need - have && !(p.yarns || []).some((a) => a.yarnId === y.id)) : [];
+    const weights = new Set([p.yarnWeight, ...patternYarns(pt).map((y) => y.weight)].filter(Boolean));
+    const suggestions = need && have < need ? S.yarn.filter((y) => (!weights.size || weights.has(y.weight)) && (y.metersPerSkein || 0) * (y.skeins || 0) >= need - have && !(p.yarns || []).some((a) => a.yarnId === y.id)) : [];
     return `<div class="info">
       <div class="card">
         <div class="row-between"><h3>${esc(p.name)}</h3><button class="btn small" data-act="edit">Edit</button></div>

@@ -260,6 +260,12 @@ details summary { cursor: pointer; padding: 6px 0; }
 #psize { width: auto; }
 .form input[type=color] { height: 46px; padding: 4px; }
 .hint { font-weight: 400; color: var(--muted); font-size: 12px; }
+.yarns-field { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.yarns-field > [data-yarns] { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.field-label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.yarn-row { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
+.yarn-row .row-between { gap: 6px; }
+.yarn-row-fields { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
 .grow { flex: 1; }
 
 /* ---------- sheet & toast ---------- */

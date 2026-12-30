@@ -5,7 +5,7 @@ import { parseSizes, parseGuide, forSize, stepRepeat, applySizeHTML, tidyExtract
 import { thumbnail, extractText, mountViewer } from '../pdfview.js';
 import { newChart, gridHTML, paletteHTML, resize } from '../chart.js';
 import { newProjectSheet } from './projects.js';
-import { ownedTools } from '../models.js';
+import { ownedTools, patternYarns, metersList } from '../models.js';
 import { keepAwake } from '../wakelock.js';
 
 const patThumb = (pt, size = 'md') => pt.thumbId ? `<img class="thumb ${size}" data-file="${pt.thumbId}" alt="">` : `<span class="thumb ${size} ph">${esc((pt.name || '?')[0].toUpperCase())}</span>`;
@@ -95,7 +95,17 @@ function addPatternSheet() {
   });
 }
 
+const yarnRowHTML = (y = {}) => `<div class="yarn-row full">
+  <div class="row-between"><input type="text" data-y="name" value="${esc(y.name || '')}" placeholder="Yarn name (optional)" autocomplete="off">
+  <button type="button" class="icon-btn" data-yarn-del aria-label="Remove yarn">✕</button></div>
+  <div class="yarn-row-fields">
+    <label>Weight<select data-y="weight">${[['', '—'], ...YARN_WEIGHTS.map((w) => [w, w])].map(([v, l]) => `<option value="${esc(v)}" ${v === (y.weight || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <label>Meters per size<input type="text" data-y="meters" value="${esc(y.meters || '')}" placeholder="800, 900, 1000" autocomplete="off"></label>
+  </div>
+</div>`;
+
 export function editPattern(pt) {
+  const yarns = patternYarns(pt);
   formSheet({
     title: pt ? 'Pattern details' : 'New pattern',
     values: pt ? { ...pt, needleMm: pt.needleMm ?? '' } : { craft: 'knit' },
@@ -103,17 +113,34 @@ export function editPattern(pt) {
       { name: 'name', label: 'Name', full: true },
       { name: 'designer', label: 'Designer', full: true },
       { name: 'craft', label: 'Craft', type: 'select', options: CRAFTS },
-      { name: 'yarnWeight', label: 'Yarn weight', type: 'select', options: [['', '—'], ...YARN_WEIGHTS.map((w) => [w, w])] },
-      { name: 'sizes', label: 'Sizes (comma separated)', full: true, placeholder: 'XS, S, M, L, XL', hint: 'Lets the guide show only your size’s numbers — e.g. “CO 80 (88, 96)” becomes “CO 88” for size S.' },
-      { name: 'meters', label: 'Meters needed per size', full: true, placeholder: '800, 900, 1000, 1100, 1250' },
       { name: 'needleMm', label: 'Needle / hook (mm)', type: 'select', options: [['', '—'], ...SIZES.map(([mm]) => [mm, `${mm} mm`])] },
+      { name: 'sizes', label: 'Sizes (comma separated)', full: true, placeholder: 'XS, S, M, L, XL', hint: 'Lets the guide show only your size’s numbers — e.g. “CO 80 (88, 96)” becomes “CO 88” for size S.' },
+      { type: 'html', html: `<div class="full yarns-field"><span class="field-label">Yarns</span>
+        <div data-yarns>${(yarns.length ? yarns : [{}]).map(yarnRowHTML).join('')}</div>
+        <button type="button" class="btn small" data-yarn-add>＋ Add another yarn</button>
+        <small class="hint">Holding two yarns together (e.g. a fingering + a mohair) or using a contrast colour? Add each yarn with its own meters per size.</small></div>` },
       { name: 'gauge', label: 'Gauge', placeholder: '22 sts × 30 rows' },
-      { name: 'link', label: 'Link (optional)', full: true, placeholder: 'https://…' },
+      { name: 'link', label: 'Link (optional)', placeholder: 'https://…' },
       { name: 'notes', label: 'Notes', type: 'textarea', rows: 3 },
     ],
-    async onSubmit(v) {
+    onMount(el) {
+      const box = el.querySelector('[data-yarns]');
+      el.querySelector('[data-yarn-add]').onclick = () => { box.insertAdjacentHTML('beforeend', yarnRowHTML()); box.lastElementChild.querySelector('input').focus(); };
+      box.addEventListener('click', (e) => {
+        if (!e.target.closest('[data-yarn-del]')) return;
+        const row = e.target.closest('.yarn-row');
+        if (box.children.length > 1) row.remove(); else row.querySelectorAll('input, select').forEach((i) => { i.value = ''; });
+      });
+    },
+    async onSubmit(v, form) {
+      const ys = [...form.querySelectorAll('.yarn-row')].map((r) => ({
+        name: r.querySelector('[data-y=name]').value.trim(),
+        weight: r.querySelector('[data-y=weight]').value,
+        meters: r.querySelector('[data-y=meters]').value.trim(),
+      })).filter((y) => y.name || y.weight || y.meters);
       const target = pt || { charts: [], guideText: '' };
-      Object.assign(target, v, { name: v.name || 'Untitled pattern', needleMm: v.needleMm ? Number(v.needleMm) : null });
+      Object.assign(target, v, { name: v.name || 'Untitled pattern', needleMm: v.needleMm ? Number(v.needleMm) : null, yarns: ys, yarnWeight: ys[0]?.weight || '' });
+      delete target.meters; // replaced by yarns[].meters
       await save('patterns', target);
       if (pt) refresh(); else go(`#/pattern/${target.id}`);
     },
@@ -129,10 +156,13 @@ export function pattern(id) {
   const projs = S.projects.filter((p) => p.patternId === pt.id);
   const kind = pt.craft === 'crochet' ? 'hook' : 'needle';
   const owned = pt.needleMm ? ownedTools(pt.needleMm, kind) : [];
-  const meters = String(pt.meters || '').split(/[,;/]/).map((x) => parseFloat(x)).filter((x) => !isNaN(x));
-  const byWeight = pt.yarnWeight ? S.yarn.filter((y) => y.weight === pt.yarnWeight) : [];
-  const maxNeed = meters.length ? Math.min(...meters) : null;
-  const enough = maxNeed ? byWeight.filter((y) => (y.metersPerSkein || 0) * (y.skeins || 0) >= maxNeed) : [];
+  // Per yarn: does the stash hold a single yarn of that weight with enough meters for the smallest size?
+  const yarns = patternYarns(pt).map((y) => {
+    const meters = metersList(y.meters);
+    const minNeed = meters.length ? Math.min(...meters) : null;
+    const enough = y.weight && minNeed ? S.yarn.filter((s) => s.weight === y.weight && (s.metersPerSkein || 0) * (s.skeins || 0) >= minNeed) : [];
+    return { ...y, list: meters, minNeed, enough };
+  });
   return {
     tab: 'patterns',
     html: `
@@ -143,7 +173,8 @@ export function pattern(id) {
           ${pt.designer ? `<p class="muted">by ${esc(pt.designer)}</p>` : ''}
           <dl class="facts">
             ${sizes.length ? `<dt>Sizes</dt><dd>${sizes.map(esc).join(' · ')}</dd>` : ''}
-            ${pt.yarnWeight ? `<dt>Yarn</dt><dd>${esc(pt.yarnWeight)}${meters.length ? ` · ${meters.join(' / ')} m` : ''}</dd>` : ''}
+            ${yarns.map((y, i) => `<dt>${yarns.length > 1 ? `Yarn ${i + 1}` : 'Yarn'}</dt><dd>${[y.name, y.weight].filter(Boolean).map(esc).join(' · ')}${y.list.length ? `${y.name || y.weight ? ' · ' : ''}${y.list.join(' / ')} m` : ''}</dd>`).join('')}
+            ${yarns.length > 1 ? `<dt></dt><dd class="muted small">${yarns.length} yarns used together</dd>` : ''}
             ${pt.needleMm ? `<dt>${kind === 'hook' ? 'Hook' : 'Needles'}</dt><dd>${sizeLabel(pt.needleMm, kind)} ${owned.length ? '<span class="ok">✓ owned</span>' : '<span class="warn">not owned</span>'}</dd>` : ''}
             ${pt.gauge ? `<dt>Gauge</dt><dd>${esc(pt.gauge)}</dd>` : ''}
             ${pt.link ? `<dt>Link</dt><dd><a href="${esc(pt.link)}" target="_blank" rel="noopener">open ↗</a></dd>` : ''}
@@ -151,7 +182,10 @@ export function pattern(id) {
         </div>
       </div>
       <button class="btn primary block" data-act="start">✦ Start a project from this</button>
-      ${pt.yarnWeight && maxNeed ? `<p class="yarn-check ${enough.length ? 'good' : 'short'}">${enough.length ? `✓ Stash yarn that's enough: ${enough.slice(0, 3).map((y) => esc(y.name)).join(', ')}` : `No single ${esc(pt.yarnWeight)} yarn in your stash has ${maxNeed} m+`}</p>` : ''}
+      ${yarns.filter((y) => y.weight && y.minNeed).map((y) => {
+        const label = esc(y.name || y.weight);
+        return `<p class="yarn-check ${y.enough.length ? 'good' : 'short'}">${y.enough.length ? `✓ ${yarns.length > 1 ? `${label}: ` : ''}stash yarn that's enough: ${y.enough.slice(0, 3).map((s) => esc(s.name)).join(', ')}` : `${yarns.length > 1 ? `${label}: ` : ''}no single ${esc(y.weight)} yarn in your stash has ${y.minNeed} m+`}</p>`;
+      }).join('')}
       <div class="card">
         <div class="row-between"><h4>PDF</h4>${pt.fileId ? `<button class="btn small" data-act="pdf-replace">Replace</button>` : ''}</div>
         ${pt.fileId ? `<a class="btn block" href="#/pattern/${pt.id}/pdf">📄 Open ${esc(pt.fileName || 'pattern')}</a>` : `<button class="btn block" data-act="pdf-replace">📄 Attach a PDF</button>`}
